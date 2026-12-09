@@ -42,6 +42,12 @@ except ImportError:  # pragma: no cover - depends on the host installation
     clock = _RealClock()
 
 
+def _monotonic():
+    """Elapsed seconds on a monotonic clock, never affected by wall-clock jumps."""
+    fn = getattr(clock, "monotonic", None)
+    return fn() if callable(fn) else time.monotonic()
+
+
 @parameters([Property.Number(label = "P", configurable = True, description="P Value of PID"),
              Property.Number(label = "I", configurable = True, description="I Value of PID"),
              Property.Number(label = "D", configurable = True, description="D Value of PID"),
@@ -224,7 +230,7 @@ class PIDBoil(CBPiKettleLogic):
             self._plateau_anchor = None
             return False
 
-        now = clock.now()
+        now = _monotonic()
         if self._plateau_anchor is None or value > self._plateau_anchor + self.PLATEAU_MIN_RISE:
             self._plateau_anchor = value
             self._plateau_since = now
@@ -388,7 +394,7 @@ class PIDBoil(CBPiKettleLogic):
             heat_percent_old = None
 
             pid = PIDArduino(
-                sampleTime, p, i, d, 0, maxout, getTimeMs=lambda: clock.now() * 1000
+                sampleTime, p, i, d, 0, maxout, getTimeMs=lambda: _monotonic() * 1000
             )
             logging.info(
                 "PIDBoil effective gains for %s: P=%.6g%s I=%.6g%s D=%.6g%s",
@@ -607,7 +613,9 @@ class PIDArduino(object):
         # calculation. The first reading seeds this instead.
         self._lastInput = None
         self._lastOutput = 0
-        self._lastCalc = 0
+        # None so the first calc() runs immediately even when a monotonic clock
+        # starts near zero.
+        self._lastCalc = None
 
         if getTimeMs is None:
             self._getTimeMs = self._currentTimeMs
@@ -626,7 +634,7 @@ class PIDArduino(object):
     def calc(self, inputValue, setpoint):
         now = self._getTimeMs()
 
-        if (now - self._lastCalc) < self._sampleTime:
+        if self._lastCalc is not None and (now - self._lastCalc) < self._sampleTime:
             return self._lastOutput
 
         # Compute all the working error variables
@@ -675,7 +683,7 @@ class PIDArduino(object):
         return self._lastOutput
 
     def _currentTimeMs(self):
-        return clock.now() * 1000
+        return _monotonic() * 1000
 
 def setup(cbpi):
 
